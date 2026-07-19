@@ -1,0 +1,289 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum BusinessStatus {
+  ACTIVE
+  SUSPENDED
+  TRIALING
+  CANCELLED
+}
+
+enum AgentRole {
+  OWNER
+  AGENT
+}
+
+enum ConversationStatus {
+  OPEN
+  PENDING
+  CLOSED
+  ARCHIVED
+}
+
+enum MessageSenderType {
+  CUSTOMER
+  AGENT
+  SYSTEM
+  AI
+}
+
+enum MessageChannel {
+  WEBCHAT
+  SMS
+  SYSTEM
+  AI
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+  INTERNAL
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum SmsDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum SmsStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  UNDELIVERED
+  FAILED
+  RECEIVED
+}
+
+enum SmsRetryStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model Business {
+  id        String         @id @default(cuid())
+  name      String
+  slug      String         @unique
+  publicKey String         @unique
+  status    BusinessStatus @default(TRIALING)
+
+  twilioPhoneNumber        String?
+  twilioMessagingServiceSid String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  agents        Agent[]
+  customers     Customer[]
+  conversations Conversation[]
+  messages      Message[]
+  smsLogs       SmsLog[]
+  retryJobs     SmsRetryJob[]
+
+  @@index([status])
+  @@index([twilioPhoneNumber])
+  @@index([deletedAt])
+  @@map("businesses")
+}
+
+model Agent {
+  id           String    @id @default(cuid())
+  businessId   String
+  email        String
+  name         String?
+  passwordHash String?
+  role         AgentRole @default(AGENT)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  messages Message[]
+  smsLogs  SmsLog[]
+
+  @@unique([businessId, email])
+  @@index([businessId, role])
+  @@index([businessId, deletedAt])
+  @@map("agents")
+}
+
+model Customer {
+  id          String  @id @default(cuid())
+  businessId  String
+  phoneNumber String?
+  email       String?
+  name        String?
+  sessionKey  String?
+  metadata    Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  conversations Conversation[]
+  messages      Message[]
+  smsLogs       SmsLog[]
+
+  @@index([businessId, phoneNumber])
+  @@index([businessId, sessionKey])
+  @@index([businessId, deletedAt])
+  @@map("customers")
+}
+
+model Conversation {
+  id              String             @id @default(cuid())
+  businessId      String
+  customerId      String
+  assignedAgentId String?
+  status          ConversationStatus @default(OPEN)
+
+  lastMessageAt       DateTime?
+  lastMessageText     String?
+  agentUnreadCount    Int @default(0)
+  customerUnreadCount Int @default(0)
+
+  aiSummary   String?
+  aiIntent    String?
+  aiSentiment String?
+  aiMetadata  Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  closedAt  DateTime?
+  deletedAt DateTime?
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  messages Message[]
+  smsLogs  SmsLog[]
+
+  @@index([businessId, status, lastMessageAt])
+  @@index([businessId, assignedAgentId, status, lastMessageAt])
+  @@index([businessId, customerId])
+  @@index([businessId, deletedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id              String            @id @default(cuid())
+  businessId      String
+  conversationId  String
+  customerId      String?
+  agentId         String?
+  clientMessageId String?
+
+  senderType MessageSenderType
+  channel    MessageChannel
+  direction  MessageDirection
+  status     MessageStatus @default(QUEUED)
+
+  body     String
+  metadata Json?
+
+  deliveredAt DateTime?
+  readAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  business     Business     @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  customer     Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  agent        Agent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  smsLog       SmsLog?
+
+  @@unique([conversationId, clientMessageId])
+  @@index([businessId, conversationId, createdAt])
+  @@index([businessId, status])
+  @@index([businessId, deletedAt])
+  @@map("messages")
+}
+
+model SmsLog {
+  id             String       @id @default(cuid())
+  businessId     String
+  conversationId String?
+  messageId      String?      @unique
+  customerId     String?
+  agentId        String?
+
+  direction SmsDirection
+  status    SmsStatus @default(QUEUED)
+
+  fromNumber String
+  toNumber   String
+  body       String?
+
+  provider        String  @default("twilio")
+  providerSid     String? @unique
+  providerPayload Json?
+
+  segments     Int?
+  price        Decimal? @db.Decimal(10, 4)
+  currency     String?
+  errorCode    String?
+  errorMessage String?
+
+  sentAt      DateTime?
+  deliveredAt DateTime?
+  receivedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  business     Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  message      Message?      @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  customer     Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  agent        Agent?        @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  retryJobs    SmsRetryJob[]
+
+  @@index([businessId, createdAt])
+  @@index([businessId, status])
+  @@index([businessId, direction])
+  @@index([businessId, fromNumber])
+  @@index([businessId, toNumber])
+  @@index([conversationId])
+  @@index([deletedAt])
+  @@map("sms_logs")
+}
+
+model SmsRetryJob {
+  id         String         @id @default(cuid())
+  businessId String
+  smsLogId   String
+  status     SmsRetryStatus @default(PENDING)
+  attempts   Int            @default(0)
+  maxAttempts Int           @default(5)
+  nextRunAt   DateTime
+  lastError   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  smsLog   SmsLog   @relation(fields: [smsLogId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextRunAt])
+  @@index([businessId, status])
+  @@map("sms_retry_jobs")
+}

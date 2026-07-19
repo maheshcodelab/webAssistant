@@ -1,0 +1,11 @@
+node_modules/
+.next/
+apps/api/dist/
+out/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+.env*
+!.env.example
+!apps/api/.env.example
